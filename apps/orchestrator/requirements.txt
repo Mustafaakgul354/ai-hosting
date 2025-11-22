@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+sqlalchemy
+psycopg2-binary
+sqlmodel
+httpx
+openai
+python-multipart
+minio
+passlib[bcrypt]
+python-jose[cryptography]
+google-auth
+requests

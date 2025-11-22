@@ -1,0 +1,111 @@
+version: '3.8'
+
+services:
+  # 1. Database (PostgreSQL)
+  db:
+    image: postgres:15
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-ai_hosting}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - ai-hosting-net
+
+  # 2. Object Storage (MinIO - S3 Compatible)
+  minio:
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000" # API
+      - "9001:9001" # Console
+    networks:
+      - ai-hosting-net
+
+  # 3. AI Orchestrator (FastAPI)
+  orchestrator:
+    build:
+      context: ./apps/orchestrator
+      dockerfile: Dockerfile
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./apps/orchestrator:/app
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-ai_hosting}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      EXECUTOR_URL: http://executor:8001
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      SECRET_KEY: ${SECRET_KEY:-supersecretkeywhichshouldbechangedinproduction}
+      GOOGLE_CLIENT_ID: 654781672401-38a76s2fhtg5g4ufajt4vaocsp0f8vth.apps.googleusercontent.com
+    depends_on:
+      - db
+      - minio
+    networks:
+      - ai-hosting-net
+
+  # 4. Executor (Root/Docker Worker)
+  executor:
+    build:
+      context: ./apps/executor
+      dockerfile: Dockerfile
+    command: uvicorn main:app --host 0.0.0.0 --port 8001 --reload
+    volumes:
+      - ./apps/executor:/app
+      - /var/run/docker.sock:/var/run/docker.sock # Access host docker
+    ports:
+      - "8001:8001"
+    networks:
+      - ai-hosting-net
+
+  # 5. User Panel (Next.js)
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    volumes:
+      - ./apps/web:/app
+      - /app/node_modules
+    command: npm run dev
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    depends_on:
+      - orchestrator
+    networks:
+      - ai-hosting-net
+
+  # 6. Nginx Reverse Proxy
+  nginx:
+    image: nginx:latest
+    ports:
+      - "80:80"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - web
+      - orchestrator
+    networks:
+      - ai-hosting-net
+
+networks:
+  ai-hosting-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  minio_data:
+
